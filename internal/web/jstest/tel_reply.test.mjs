@@ -29,12 +29,12 @@ function harness(peer, msgs) {
   const state = { peer, reply: null, threads: {} };
   state.threads[peer.kind + ':' + peer.id] = { msgs };
   const seen = { sheet: '', renders: 0, focused: false };
-  const api = new Function('telState', 'telThread', 'telPeerKey', 'telSheet', 'telSheetItem', 'telT',
+  const api = new Function('telAttachments', 'telState', 'telThread', 'telPeerKey', 'telSheet', 'telSheetItem', 'telT',
     'telCloseSheet', 'telRender', 'telMediaLabel', 'document', 'window', 'seen',
     fn('telFindMsg') + fn('telReplyFor') + fn('telMsgTap') + fn('telProtected') + fn('telMsgMenu') + fn('telChannelBased') + fn('telCanDelete') + fn('telStartReply') +
     fn('telCancelReply') +
     '; return { tap: telMsgTap, menu: telMsgMenu, start: telStartReply, cancel: telCancelReply, replyFor: telReplyFor };',
-  )(state, (k) => state.threads[k], (p) => p ? p.kind + ':' + p.id : '',
+  )(new Map(), state, (k) => state.threads[k], (p) => p ? p.kind + ':' + p.id : '',
     (h) => { seen.sheet = h; }, (i, label, on) => '<' + i + ' ' + on + '>' + label + '</>', (k) => '[' + k + ']',
     () => {}, () => { seen.renders++; }, () => '[media]',
     { getElementById: () => ({ focus: () => { seen.focused = true; } }) },
@@ -116,7 +116,7 @@ const target = (matches) => ({ closest: (sel) => (matches && sel.split(', ').som
     const telSend = new Function('document', 'telState', 'telPeerKey', 'telThread', 'telReplyFor', 'TEL_PENDING_BASE',
       'telRender', 'telWhenIdle', 'telSteps', 'telOp', 'telCall', 'telTouchPreview', 'telStepsMore', 'telStepAdvance',
       'telHistoryQuery', 'telFetchCursor', 'telMergeMessages', 'telDropPending', 'telT', 'telRefreshTicks', 'telStepsDone',
-      'var telPendingSeq = 0;' + fn('telSend') + '; return telSend;',
+      'var telPendingSeq = 0, telUploadDraft = null; var telIsBlocked = () => false;' + fn('telSend') + '; return telSend;',
     )({ getElementById: () => box }, state, (p) => p.kind + ':' + p.id,
       (k) => state.threads[k], mk(state), 1e12,
       () => { first = first || JSON.parse(JSON.stringify(state.threads['group:7'].msgs[0] || null)); },
@@ -132,6 +132,26 @@ const target = (matches) => ({ closest: (sel) => (matches && sel.split(', ').som
 }
 
 // --- the strip and the plumbing ----------------------------------------------------
+{
+  const render = new Function('telFlag', 'telEsc', 'telSafeText', 'telT', 'telAttrQ', 'telMediaLabel',
+    fn('telReplyHTML') + '; return telReplyHTML;')(
+    (x) => x, (x) => x.replace(/</g, '&lt;'), (x) => x, (k) => k, (x) => x, () => '[media]');
+  const quote = {replyQuote: '<old post snippet>'};
+  const thread = {msgs: [{id: 99, text: 'Recent message'}]};
+  eq('a quote with an unloaded original uses the supplied snippet',
+    render({...quote, replyTo: 4}, thread).includes('&lt;old post snippet>'), true);
+  const withoutTarget = render(quote, thread);
+  eq('a quote without a reply id is still visible', withoutTarget.includes('&lt;old post snippet>'), true);
+  eq('a quote without a reply id offers no jump', withoutTarget.includes('telJumpToMsg'), false);
+  eq('an unloaded target without a snippet shows the reply label',
+    render({replyTo: 4}, thread).includes('tel_reply_to'), true);
+  eq('an already loaded target supplies the preview', render({replyTo: 99}, thread).includes('Recent message'), true);
+  eq('an external reply never shows a same-id local preview',
+    render({replyTo: 99, replyExternal: true}, thread).includes('Recent message'), false);
+  thread.deleted = new Set([99]);
+  eq('a deleted target cannot supply a preview',
+    render({replyTo: 99}, thread).includes('Recent message'), false);
+}
 {
   const bar = new Function('telEsc', 'telSafeText', 'telT', 'telAttrQ', 'icon', 'TEL_KEEP_FOCUS',
     fn('telReplyBarHTML') + '; return telReplyBarHTML;')((x) => String(x).replace(/</g, '&lt;'), (x) => x,

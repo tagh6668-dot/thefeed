@@ -24,6 +24,9 @@ type DialogFilter struct {
 // DialogPage is one page of conversations plus where to continue from.
 type DialogPage struct {
 	Dialogs []Dialog `json:"dialogs"`
+	// Complete is set only for a full reply whose rows were all mapped.
+	Complete bool     `json:"-"`
+	Gone     []string `json:"gone,omitempty"`
 	// More says another page exists; the Next* values feed the request for it.
 	More       bool `json:"more"`
 	NextDate   int  `json:"nextDate,omitempty"`
@@ -71,7 +74,13 @@ func (b *Bridge) Dialogs(ctx context.Context, filter DialogFilter) (*DialogPage,
 	if err != nil {
 		return nil, err
 	}
-	return dialogPageFrom(res, limit, b.notifyDefaults(ctx)), nil
+	page := dialogPageFrom(res, limit, b.notifyDefaults(ctx))
+	for _, row := range page.Dialogs {
+		if row.Peer.Protected {
+			b.invalidateAttachmentPeer(api, mappedPeerKey(row.Peer))
+		}
+	}
+	return page, nil
 }
 
 // dialogPageFrom maps a reply and works out how to ask for the next page.
@@ -83,6 +92,7 @@ func dialogPageFrom(res tg.MessagesDialogsClass, limit int, def NotifyDefaults) 
 	switch d := res.(type) {
 	case *tg.MessagesDialogs:
 		raw, msgs = d.Dialogs, d.Messages
+		page.Complete = len(raw) == len(page.Dialogs)
 	case *tg.MessagesDialogsSlice:
 		raw, msgs = d.Dialogs, d.Messages
 		page.TotalKnown = d.Count
@@ -170,38 +180,20 @@ func dialogsFrom(res tg.MessagesDialogsClass, def NotifyDefaults) []Dialog {
 			chatByID[cc.ID] = peerFromChannel(cc)
 		}
 	}
-	// Top message text and time, for the list row. A media-only message has no
-	// text but still dates the row, so the two are indexed separately.
-	previewByPeer := make(map[string]string, len(messages))
-	whenByPeer := make(map[string]int, len(messages))
-	for _, m := range messages {
-		var (
-			key  string
-			text string
-			date int
-		)
-		switch msg := m.(type) {
+	// Keep the preview and timestamp tied to the same message.
+	top := make(map[string]Message, len(messages))
+	for _, raw := range messages {
+		var key string
+		switch m := raw.(type) {
 		case *tg.Message:
-			key, text, date = peerKey(msg.PeerID), msg.Message, msg.Date
-			// A self-destructing message is not left behind as a preview.
-			if ttl, ok := msg.GetTTLPeriod(); ok && ttl > 0 {
-				text = ""
-			}
+			key = peerKey(m.PeerID)
 		case *tg.MessageService:
-			key, date = peerKey(msg.PeerID), msg.Date
+			key = peerKey(m.PeerID)
 		default:
 			continue
 		}
-		if key == "" {
-			continue
-		}
-		if text != "" {
-			if _, seen := previewByPeer[key]; !seen {
-				previewByPeer[key] = text
-			}
-		}
-		if date > whenByPeer[key] {
-			whenByPeer[key] = date
+		if m, ok := messageFrom(raw, nil); ok && m.ID >= top[key].ID {
+			top[key] = m
 		}
 	}
 
@@ -240,17 +232,19 @@ func dialogsFrom(res tg.MessagesDialogsClass, def NotifyDefaults) []Dialog {
 			pins++
 			pinOrder = pins
 		}
+		preview, media := top[key].DialogPreview()
 		out = append(out, Dialog{
-			Peer:       peer,
-			Unread:     d.UnreadCount,
-			TopMsg:     d.TopMessage,
-			When:       whenByPeer[key],
-			ReadOutbox: d.ReadOutboxMaxID,
-			ReadInbox:  d.ReadInboxMaxID,
-			Pinned:     d.Pinned,
-			PinOrder:   pinOrder,
-			Preview:    previewByPeer[key],
-			Muted:      mutedNow(d.NotifySettings, def.For(peer.Kind)),
+			Peer:         peer,
+			Unread:       d.UnreadCount,
+			TopMsg:       d.TopMessage,
+			When:         top[key].Date,
+			ReadOutbox:   d.ReadOutboxMaxID,
+			ReadInbox:    d.ReadInboxMaxID,
+			Pinned:       d.Pinned,
+			PinOrder:     pinOrder,
+			Preview:      preview,
+			PreviewMedia: media,
+			Muted:        mutedNow(d.NotifySettings, def.For(peer.Kind)),
 		})
 	}
 	return out
@@ -416,10 +410,25 @@ const (
 // History fetches messages newest first. offsetID pages backwards from the
 // oldest id held; minID tops a cached conversation up with only what is newer.
 func (b *Bridge) History(ctx context.Context, peer Peer, limit, offsetID, minID int) ([]Message, error) {
+	page, err := b.HistoryPage(ctx, peer, limit, offsetID, minID)
+	return page.Messages, err
+}
+
+type HistoryPage struct {
+	Messages   []Message
+	ChannelPTS int
+	Left       bool
+}
+
+func (b *Bridge) HistoryPage(ctx context.Context, peer Peer, limit, offsetID, minID int) (HistoryPage, error) {
 	_, api, err := b.snapshot()
 	if err != nil {
-		return nil, err
+		return HistoryPage{}, err
 	}
+	b.mu.Lock()
+	cursor, generation := b.attachmentCursor, b.attachmentGeneration
+	b.mu.Unlock()
+	started := time.Now()
 	limit = clampLimit(limit, defaultHistoryLimit, maxHistoryLimit)
 	res, err := api.MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{
 		Peer:     peer.inputPeer(),
@@ -428,9 +437,15 @@ func (b *Bridge) History(ctx context.Context, peer Peer, limit, offsetID, minID 
 		MinID:    minID,
 	})
 	if err != nil {
-		return nil, err
+		return HistoryPage{}, err
 	}
-	return messagesFrom(res), nil
+	b.rememberAttachmentRefs(api, cursor, generation, started, res, peer)
+	page := HistoryPage{Messages: messagesFrom(res)}
+	if channel, ok := res.(*tg.MessagesChannelMessages); ok && peer.ChannelBased() {
+		page.ChannelPTS = channel.Pts
+		_, page.Left = leftChannels(channel.Chats)[peer.ID]
+	}
+	return page, nil
 }
 
 // DeleteChat removes the conversation from the account. revoke also deletes it
@@ -440,6 +455,7 @@ func (b *Bridge) DeleteChat(ctx context.Context, peer Peer, revoke bool) error {
 	if err != nil {
 		return err
 	}
+	b.invalidateAttachmentPeer(api, mappedPeerKey(peer))
 	switch {
 	case peer.Direct:
 		// Direct messages to a channel: removed from the list only, by the
@@ -706,4 +722,21 @@ func sentMessage(ups tg.UpdatesClass, randomID int64) Sent {
 		out.Date = date
 	}
 	return out
+}
+
+// DialogPreview returns text or a media kind for the UI to localize.
+func (m Message) DialogPreview() (string, string) {
+	if m.Expires != 0 || m.Timed {
+		return "", ""
+	}
+	if m.Text != "" {
+		return m.Text, ""
+	}
+	if len(m.Slides) > 1 || (m.AlbumID != "" && m.AlbumID != "0") {
+		return "", "album"
+	}
+	if len(m.Slides) == 1 {
+		return "", MediaPhoto
+	}
+	return "", m.Media
 }

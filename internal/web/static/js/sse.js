@@ -16,6 +16,11 @@ function connectSSE() {
     var data; try { data = JSON.parse(e.data) } catch (x) { return }
     if (typeof chatOnSSE === 'function') chatOnSSE(data);
   });
+  eventSource.addEventListener('tel-removal', function (e) {
+    if (typeof telOnRemoval !== 'function') return;
+    var data; try { data = JSON.parse(e.data); } catch (x) { return; }
+    if (data) telOnRemoval(data).catch(function () {});
+  });
   eventSource.addEventListener('update', async function (e) {
     refreshResolversBadge();
     var data; try { data = JSON.parse(e.data) } catch (x) { data = e.data }
@@ -32,8 +37,11 @@ function connectSSE() {
       return;
     }
     // The Telegram blocklist changed (blocked or unblocked on another device).
-    if (data === 'tel-blocks') {
-      if (typeof window.telLoadBlocked === 'function') window.telLoadBlocked();
+    if (typeof data === 'string' && (data === 'tel-blocks' || data.indexOf('tel-blocks:') === 0)) {
+      var account = data.slice('tel-blocks:'.length) || 'primary';
+      if (typeof window.telLoadBlocked === 'function' && (telPageAccount || 'primary') === account) {
+        window.telLoadBlocked();
+      }
       return;
     }
     if (data === 'resolver-lists') {
@@ -43,7 +51,8 @@ function connectSSE() {
         try { loadResolverLists(); } catch (e2) { } // → renderResolverTabs → renderResolverSidebar
         try {
           if (typeof resolverView !== 'undefined' && resolverView === 'bank') { if (typeof _fetchBankBoard === 'function') _fetchBankBoard(); }
-          else if (typeof _fetchActiveBoard === 'function') _fetchActiveBoard();
+          else if (resolverView === 'list') resolverRenderListBoard(resolverViewedList, document.getElementById('resolverPanelList'));
+          else if (resolverView === 'active') _fetchActiveBoard();
         } catch (e2) { }
       }
       return;

@@ -288,6 +288,42 @@ func TestPageLimitsAreClamped(t *testing.T) {
 	}
 }
 
+func TestRoundVideoDocumentFlag(t *testing.T) {
+	m := &tg.MessageMediaDocument{Round: true}
+	m.SetDocument(&tg.Document{Size: 4096, Attributes: []tg.DocumentAttributeClass{
+		&tg.DocumentAttributeFilename{FileName: "note.mp4"},
+		&tg.DocumentAttributeVideo{},
+	}})
+	kind, name, size := mediaOf(m)
+	if kind != MediaVideoNote || name != "note.mp4" || size != 4096 {
+		t.Fatalf("round document: got (%q, %q, %d)", kind, name, size)
+	}
+}
+
+func TestGIFPreviewDimensions(t *testing.T) {
+	image := &tg.DocumentAttributeImageSize{W: 144, H: 320}
+	video := &tg.DocumentAttributeVideo{W: 288, H: 640}
+	for _, tt := range []struct {
+		name          string
+		attrs         []tg.DocumentAttributeClass
+		width, height int
+	}{
+		{"image dimensions", []tg.DocumentAttributeClass{image}, 144, 320},
+		{"video dimensions take precedence", []tg.DocumentAttributeClass{image, video}, 288, 640},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			media := &tg.MessageMediaDocument{}
+			media.SetDocument(&tg.Document{ID: 1, MimeType: "image/gif", Size: 1, Attributes: tt.attrs})
+			msg := &tg.Message{}
+			msg.SetMedia(media)
+			got, ok := messageFrom(msg, nil)
+			if !ok || got.Media != MediaGIF || got.MediaWidth != tt.width || got.MediaHeight != tt.height {
+				t.Fatalf("got %s %dx%d, want GIF %dx%d", got.Media, got.MediaWidth, got.MediaHeight, tt.width, tt.height)
+			}
+		})
+	}
+}
+
 // Nothing is downloaded, so the KIND of an attachment is all the user gets:
 // "a sticker went past" beats an unexplained gap in the conversation.
 func TestMediaKinds(t *testing.T) {
@@ -304,6 +340,8 @@ func TestMediaKinds(t *testing.T) {
 	}{
 		{"photo", &tg.MessageMediaPhoto{}, MediaPhoto, ""},
 		{"sticker", doc(&tg.DocumentAttributeSticker{Alt: "😀"}), MediaSticker, "😀"},
+		{"custom emoji document", doc(&tg.DocumentAttributeCustomEmoji{Alt: "😀"}), MediaSticker, "😀"},
+		{"native GIF", &tg.MessageMediaDocument{Document: &tg.Document{MimeType: "image/gif", Size: 4096}, Flags: 1}, MediaGIF, ""},
 		{"voice", doc(&tg.DocumentAttributeAudio{Voice: true}), MediaVoice, ""},
 		{"music", doc(&tg.DocumentAttributeAudio{Title: "Song"}), MediaAudio, "Song"},
 		{"video", doc(&tg.DocumentAttributeVideo{}), MediaVideo, ""},
@@ -699,4 +737,42 @@ func TestMessageCarriesEditDate(t *testing.T) {
 	if plain.EditDate != 0 {
 		t.Fatalf("unedited message reports edit date %d", plain.EditDate)
 	}
+}
+
+func TestDialogPeerCarriesSelf(t *testing.T) {
+	res := &tg.MessagesDialogs{
+		Dialogs: []tg.DialogClass{
+			&tg.Dialog{Peer: &tg.PeerUser{UserID: 1}},
+			&tg.Dialog{Peer: &tg.PeerUser{UserID: 2}},
+		},
+		Users: []tg.UserClass{
+			&tg.User{ID: 1, FirstName: "Ada", Self: true},
+			&tg.User{ID: 2, FirstName: "Ada"},
+		},
+	}
+	rows := dialogsFrom(res, NotifyDefaults{})
+	if len(rows) != 2 || !rows[0].Peer.Self || rows[1].Peer.Self {
+		t.Fatalf("expected only the first dialog to be self: %+v", rows)
+	}
+}
+
+func TestDialogLatestMediaPreview(t *testing.T) {
+	peer := &tg.PeerUser{UserID: 1}
+	photo := &tg.Message{ID: 12, PeerID: peer, Date: 21}
+	photo.SetMedia(&tg.MessageMediaPhoto{})
+	res := &tg.MessagesDialogs{Dialogs: []tg.DialogClass{&tg.Dialog{Peer: peer, TopMessage: 12}}, Users: []tg.UserClass{&tg.User{ID: 1}}, Messages: []tg.MessageClass{&tg.Message{ID: 11, PeerID: peer, Message: "old", Date: 21}, photo}}
+	check := func(text, kind string) {
+		t.Helper()
+		d := dialogsFrom(res, NotifyDefaults{})[0]
+		if d.Preview != text || d.PreviewMedia != kind {
+			t.Fatalf("%q %q", d.Preview, d.PreviewMedia)
+		}
+	}
+	check("", "photo")
+	photo.SetGroupedID(45)
+	check("", "album")
+	photo.Message = "caption"
+	check("caption", "")
+	photo.SetTTLPeriod(60)
+	check("", "")
 }

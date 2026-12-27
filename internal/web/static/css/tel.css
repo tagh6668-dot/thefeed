@@ -59,17 +59,6 @@ html.tel-section #telPane {
   display: flex;
 }
 
-/* Desktop two-pane shows the list AND the conversation, each with a countdown.
-   Keep only the conversation's so it isn't on screen twice: the list's button
-   stays (it refreshes the list), as a plain arrow. */
-html.tel-thread #telSidebar .tel-timer-btn .tel-timer-ring {
-  display: none;
-}
-
-html.tel-thread #telSidebar .tel-timer-btn .icon {
-  display: inline-flex;
-}
-
 /* ---- topbar ----------------------------------------------------------- */
 /* The same floating rounded capsule as the feed / mirror / messenger bars. */
 
@@ -325,37 +314,31 @@ html.tel-thread #telSidebar .tel-timer-btn .icon {
   }
 }
 
-/* Next-automatic-check ring: a depleting dial with the seconds inside, so an
-   automatic fetch over a scarce link is never a surprise. It is also the
-   refresh button: the ring while idle, the turning arrow while a fetch runs. */
-.tel-timer-btn .icon {
-  display: none;
+/* The arrow surrounds the seconds. Only the arrow spins during a check. */
+.tel-timer-btn {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  color: var(--accent);
 }
 
-.tel-timer-btn.spinning .tel-timer-ring {
-  display: none;
+.tel-timer-btn .icon,
+.tel-timer-num {
+  grid-area: 1 / 1;
 }
 
-.tel-timer-ring {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--border);
+.tel-timer-btn .icon,
+.tel-timer-btn .icon svg {
+  width: 34px;
+  height: 34px;
 }
 
 .tel-timer-num {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: var(--bg2);
-  color: var(--text-dim);
+  color: var(--text);
   font-size: 10px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 /* ---- body ------------------------------------------------------------- */
@@ -374,7 +357,7 @@ html.tel-thread #telSidebar .tel-timer-btn .icon {
      it floats over nothing: scroll to the top and the controls are there,
      below it. Reserved unconditionally, because room that comes and goes moves
      the whole list every time the strip does -- once a minute. */
-  padding: var(--tel-prog-room) 8px calc(78px + var(--safe-bottom));
+  padding: var(--tel-prog-room) 8px calc(78px + var(--safe-bottom) + var(--tel-composer-extra, 0px));
 }
 
 .tel-hint {
@@ -422,16 +405,14 @@ html.tel-thread #telSidebar .tel-timer-btn .icon {
 /* Where the strip sits, and how much room is kept clear for it. One pair of
    values, so the two can never drift apart. */
 :root {
-  --tel-prog-top: 64px;
-  --tel-prog-room: 46px;
+  --tel-prog-top: 60px;
+  --tel-prog-room: 34px;
 }
 
 .tel-prog-wrap {
   display: none;
-  flex-direction: column;
-  gap: 4px;
-  flex: 0 0 auto;
-  margin: 2px 14px 0;
+  height: 2px;
+  border-radius: 0 0 12px 12px;
 }
 
 .tel-prog-wrap.on {
@@ -450,19 +431,77 @@ html.tel-thread #telSidebar .tel-timer-btn .icon {
 #telPane .tel-prog-wrap {
   position: absolute;
   top: var(--tel-prog-top);
-  inset-inline: 14px;
+  inset-inline: 28px;
   z-index: 5;
-  /* Floating over the list, so it has to be opaque enough to read against
-     whatever scrolls under it -- it was landing on the sticky date header.
-     Alpha, never a backdrop blur: these run on weak phones. */
-  padding: 5px 10px;
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--bg2) 96%, transparent);
+}
+
+.tel-prog-wrap.expanded {
+  height: 30px;
+  background: var(--bg2);
   box-shadow: var(--shadow-sm);
 }
 
+.tel-prog-toggle {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 2px;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 0 0 10px 10px;
+  background: var(--bg2);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.tel-prog-wrap.expanded .tel-prog-toggle {
+  height: 28px;
+  box-shadow: none;
+  background: transparent;
+}
+
+.tel-prog-toggle::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px -10px;
+}
+
+/* Keep the extended touch target clear of the first sidebar row. */
+#telSidebar .tel-prog-wrap.expanded .tel-prog-toggle::after {
+  bottom: -4px;
+}
+
+.tel-prog-toggle::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.tel-prog-wrap.expanded .tel-prog-toggle::before {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.tel-prog-wrap.expanded .tel-prog-label {
+  display: block;
+}
+
+/* Move only the sticky date, never the scroll container or its messages. */
+@media (max-width: 768px) {
+  #telPane .tel-prog-wrap.on.expanded ~ .tel-msgs .tel-date-sep {
+    top: 34px;
+  }
+}
+
 .tel-prog {
-  height: 3px;
+  flex: 1;
+  height: 2px;
   border-radius: var(--radius-pill);
   background: var(--border);
   overflow: hidden;
@@ -494,18 +533,18 @@ html.tel-thread #telSidebar .tel-timer-btn .icon {
 }
 
 .tel-prog-label {
+  display: none;
+  position: absolute;
+  top: 2px;
+  width: calc(100% - 36px);
+  box-sizing: border-box;
+  padding: 0 10px;
+  line-height: 28px;
   font-size: var(--text-xs);
-  color: var(--text-dim);
-  /* ONE line, trimmed.
-     The strip floats over room reserved for it, and reserved room has to be a
-     fixed amount -- so the strip has to be a fixed height. Left to wrap, this
-     label ran to four lines in the narrow sidebar, the strip grew to 135px,
-     and it covered the tab filters and the first rows again: the very problem
-     the reservation exists to solve. The words that matter come first, so
-     what is cut is the detail, not the subject. */
+  color: var(--text);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  scrollbar-width: none;
   min-width: 0;
 }
 
@@ -855,6 +894,20 @@ html.tel-search-open #telPane .tel-msgs {
   overflow: hidden;
 }
 
+.tel-avatar-saved {
+  background: var(--accent);
+}
+
+.tel-avatar-saved > .icon {
+  width: 68%;
+  height: 68%;
+}
+
+.tel-avatar-saved > .icon svg {
+  width: 100%;
+  height: 100%;
+}
+
 /* The picture Telegram sent with the list: about forty pixels, so it is
    scaled up. Left to the browser's default it looks like a mistake; letting it
    stay soft reads as a small photo, which is what it is. */
@@ -1113,7 +1166,7 @@ html.tel-search-open #telPane .tel-msgs {
      dead band above the first message -- unmissable on a large screen, where
      it pushed the day's date far down the pane. The sidebar DOES reserve it,
      because there the strip would cover rows you have to be able to tap. */
-  padding: 68px 12px calc(78px + var(--safe-bottom));
+  padding: 68px 12px calc(78px + var(--safe-bottom) + var(--tel-composer-extra, 0px));
 }
 
 .tel-older {
@@ -1284,7 +1337,7 @@ html.tel-search-open #telPane .tel-msgs {
   color: var(--text-dim);
 }
 
-/* What was attached, since nothing is downloaded. */
+/* Attachment metadata and the on-demand download control. */
 .tel-media-chip {
   flex: 1 0 100%;
   display: inline-flex;
@@ -1714,6 +1767,17 @@ a.tel-kbd-url:hover {
   white-space: nowrap;
 }
 
+.tel-sheet-item.tel-size-item > span:not(.icon) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tel-size-item small {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
 .tel-sheet-danger {
   color: var(--error);
 }
@@ -1761,11 +1825,11 @@ a.tel-kbd-url:hover {
 }
 
 /* A quote you can follow should look like one. */
-.tel-reply {
+.tel-reply[role="button"] {
   cursor: pointer;
 }
 
-.tel-reply:hover {
+.tel-reply[role="button"]:hover {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
@@ -1813,12 +1877,6 @@ a.tel-kbd-url:hover {
   cursor: pointer;
 }
 
-.tel-fwd-opt input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  accent-color: var(--accent);
-}
 
 input.tel-fwd-search {
   margin: 6px 6px 4px;
@@ -2003,3 +2061,658 @@ input.tel-fwd-search:focus {
   width: 100%;
   margin-top: 6px;
 }
+
+.tel-menu-tile,
+.tel-account-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: #fff;
+  background: #3279c7;
+}
+
+.tel-menu-tile .icon svg,
+.tel-account-tile .icon svg,
+.tel-sheet-item .tel-menu-tile .icon svg,
+.tel-sheet-item .tel-account-tile .icon svg {
+  color: inherit;
+  width: 20px;
+  height: 20px;
+}
+
+.tel-menu-violet { background: #7756c0; }
+.tel-menu-green { background: #248054; }
+.tel-menu-pink { background: #a94b89; }
+.tel-menu-amber { background: #9c621d; }
+.tel-menu-red { background: #bd4750; }
+.tel-menu-teal { background: #207d80; }
+
+.tel-account-list {
+  display: grid;
+  gap: 6px;
+  padding: 6px;
+}
+
+.tel-account-choice {
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.tel-account-choice[aria-current="true"] {
+  opacity: 1;
+  cursor: default;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg2));
+}
+
+.tel-account-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tel-account-text strong,
+.tel-account-text .tel-account-handle,
+.tel-account-text .tel-account-label {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.tel-account-handle,
+.tel-account-label,
+.tel-account-status {
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+
+.tel-account-status {
+  flex: 0 0 auto;
+}
+
+/* The bubble keeps its responsive max-width and the card fills its content row. */
+.tel-msg:has(> .tel-attachment) {
+  width: 324px;
+}
+
+.tel-msg:has(> .tel-attachment > .tel-sized-media) {
+  width: clamp(112px, calc(var(--tel-preview-height, 420px) * var(--tel-aspect)), 324px);
+}
+
+.tel-msg:has(> .tel-attachment > .tel-video-note) {
+  width: 15rem;
+}
+
+.tel-attachment {
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.tel-caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 11px;
+  border-radius: 0 0 14px 14px;
+  background: var(--msg-in);
+}
+
+.tel-msg.out .tel-caption {
+  background: var(--msg-out);
+}
+
+.tel-album-group {
+  flex: none;
+  align-self: flex-start;
+  width: 324px;
+  max-width: 78%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-radius: 14px;
+  background: var(--msg-in);
+}
+
+.tel-album-group.out {
+  align-self: flex-end;
+  background: var(--msg-out);
+}
+
+.tel-album-header {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+}
+
+.tel-album-grid,
+.tel-album-files {
+  display: grid;
+  gap: 2px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.tel-album-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-radius: 14px 14px 0 0;
+  overflow: hidden;
+}
+
+.tel-album-group .tel-msg {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tel-album-group .tel-album-grid > .tel-msg {
+  width: 100%;
+  aspect-ratio: 1;
+  min-height: 124px;
+  align-self: stretch;
+  overflow: hidden;
+  border-radius: 0;
+}
+
+.tel-album-grid > .tel-msg:first-child:nth-last-child(odd) {
+  grid-column: 1 / -1;
+  aspect-ratio: 16 / 9;
+}
+
+/* Constrain only the album thumbnail. The viewer opens the original. */
+.tel-album-grid .tel-msg > .tel-attachment {
+  position: absolute;
+  inset: 0;
+  border-radius: 0;
+}
+
+.tel-album-grid .tel-attachment > .tel-sized-media {
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+}
+
+.tel-album-grid .tel-photo-box .media-image-loaded,
+.tel-album-grid .tel-video-preview > video {
+  object-fit: cover;
+}
+
+.tel-album-grid .tel-msg .tel-msg-more {
+  display: grid;
+  place-items: center;
+  inset: 4px 4px auto auto;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: white;
+  background: rgb(0 0 0 / 55%);
+}
+
+.tel-album-grid .media-action {
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+
+.tel-album-grid .media-meta {
+  display: none;
+}
+
+.tel-album-grid .tel-photo-box[data-size]::after {
+  content: attr(data-size);
+  position: absolute;
+  bottom: 5px;
+  inset-inline-start: 5px;
+  padding: 1px 6px;
+  color: #fff;
+  background: rgb(0 0 0 / 55%);
+  border-radius: 10px;
+  font-size: var(--text-2xs);
+  pointer-events: none;
+}
+
+.tel-album-grid .media-progress-overlay {
+  box-sizing: border-box;
+  width: 96%;
+  padding: 6px;
+  font-size: var(--text-2xs);
+}
+
+.tel-album-grid .media-progress-text {
+  line-height: 1.3;
+  text-align: center;
+}
+
+.tel-album-grid .tel-video-placeholder {
+  padding: 6px;
+}
+
+.tel-album-grid .tel-attachment.downloading .tel-sized-media {
+  padding-top: 32px;
+}
+
+.tel-album-group > .tel-album-caption {
+  background: transparent;
+  cursor: pointer;
+}
+
+.tel-album-caption .tel-msg-meta {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 768px) {
+  .tel-album-group { max-width: 86%; }
+}
+
+.tel-msg[data-slideshow] > .tel-attachment {
+  touch-action: pan-y;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tel-slide-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  background: var(--msg-in);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+
+.tel-msg.out > .tel-slide-controls {
+  background: var(--msg-out);
+}
+
+.tel-slide-controls button {
+  flex: 0 0 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.tel-slide-controls button:disabled {
+  opacity: .35;
+  cursor: default;
+}
+
+.tel-msg[data-slideshow] {
+  row-gap: 0;
+}
+
+.tel-msg[data-slideshow]:not(:has(> .tel-caption)) > .tel-slide-controls {
+  border-radius: 0 0 14px 14px;
+}
+
+.tel-caption > .tel-msg-text {
+  flex-basis: 100%;
+}
+
+.tel-file-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tel-photo-open {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.tel-photo-box .tel-photo-open {
+  position: absolute;
+  inset: 0;
+}
+
+.tel-photo-box:has(.tel-photo-open) {
+  background: transparent;
+}
+
+.tel-photo-box .media-image-loaded {
+  height: 100%;
+}
+
+.tel-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding-inline: 6px;
+}
+
+.tel-photo-actions .media-action {
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: 12px;
+}
+
+.tel-photo-actions .media-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tel-photo-actions .tel-photo-quality {
+  flex: 0 0 44px;
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.media-lightbox .tel-lightbox-quality {
+  top: 10px;
+  height: 44px;
+  background: #303238;
+  color: #fff;
+  direction: ltr;
+}
+
+.tel-inline-player {
+  width: 100%;
+  min-width: 0;
+}
+
+.tel-inline-player > video,
+.tel-inline-player > img {
+  display: block;
+  width: 100%;
+  max-height: 480px;
+  object-fit: contain;
+}
+
+/* Keep the same box before the file arrives and after metadata loads. */
+.tel-video-preview {
+  position: relative;
+  aspect-ratio: var(--tel-aspect, 16 / 9);
+  background: #101113;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.tel-video-preview > video {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+
+.tel-sized-media {
+  width: 100%;
+  min-height: var(--tel-preview-min-height, 90px);
+  max-height: 420px;
+  aspect-ratio: var(--tel-aspect);
+}
+
+.tel-photo-box {
+  background: var(--surface2);
+}
+
+.tel-video-preview.tel-video-note {
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+
+.tel-video-note > video {
+  object-fit: cover;
+}
+
+.tel-video-placeholder {
+  display: grid;
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  color: #fff;
+}
+
+.tel-attachment .tel-video-placeholder > .media-progress-text {
+  padding: 0;
+}
+
+.tel-video-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  border: 0;
+  color: #fff;
+  background: transparent;
+  cursor: pointer;
+}
+
+.tel-video-play .icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .66);
+}
+
+.tel-video-play:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+  border-radius: inherit;
+}
+
+.tel-attachment .media-progress-text {
+  padding-inline-end: 20px;
+}
+
+.tel-msg:has(> .tel-attachment),
+.tel-attachment:has(> .tel-video-preview),
+.tel-attachment:is(.media-image, .tel-sticker-card) {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.tel-msg:has(> .tel-caption) {
+  row-gap: 0;
+}
+
+.tel-msg:has(> .tel-caption) > .tel-attachment,
+.tel-msg:has(> .tel-caption) .tel-video-preview:not(.tel-video-note) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tel-msg > .tel-attachment:is(.media-image:has(img):not(.tel-sticker-card), :has(> .tel-video-preview:not(.tel-video-note))) + .tel-msg-meta:last-of-type {
+  position: absolute;
+  bottom: 6px;
+  inset-inline-end: 6px;
+  padding: 1px 6px;
+  color: white;
+  background: rgb(0 0 0 / 55%);
+  border-radius: 10px;
+  pointer-events: none;
+}
+
+.tel-msg > .tel-attachment + .tel-msg-meta :is(.tel-msg-time, .tel-msg-edited) {
+  color: inherit;
+}
+
+.tel-attachment :is(.media-file-icon, .media-file-btn) .icon svg,
+.tel-attach-btn .icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.tel-msg:has(> .tel-sticker-card) {
+  width: 128px;
+}
+
+.tel-sticker-pending {
+  display: grid;
+  width: 100%;
+  height: 128px;
+  place-items: center;
+  gap: 6px;
+  align-content: center;
+}
+
+.tel-sticker-pending > span {
+  font-size: 52px;
+  line-height: 1.2;
+  opacity: .8;
+}
+
+.tel-sticker-card.downloading .tel-sticker-pending > span {
+  font-size: 38px;
+}
+
+.tel-sticker-download {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 18px;
+  padding: 3px 9px 3px 3px;
+  background: var(--surface2);
+  color: var(--text);
+  max-width: 100%;
+}
+
+.tel-sticker-download .media-file-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.tel-sticker-download .media-file-btn .icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tel-sticker-pending .media-progress-bar {
+  width: 90%;
+}
+
+tel-sticker {
+  width: 128px;
+  height: 128px;
+  display: grid;
+  place-items: center;
+}
+
+.tel-upload-draft {
+  position: absolute;
+  inset-inline: 10px;
+  bottom: calc(60px + var(--safe-bottom));
+  z-index: 6;
+  max-width: 520px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  background: var(--surface2);
+}
+
+.tel-upload-draft > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tel-attach-btn {
+  flex-shrink: 0;
+}
+
+.tel-upload-bubble {
+  position: relative;
+  display: grid;
+  width: min(304px, 78%);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.tel-upload-bubble > img {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-height: 120px;
+  max-height: 340px;
+  object-fit: contain;
+}
+
+.tel-upload-file-info {
+  display: grid;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+
+.tel-upload-bubble:has(> img) .tel-upload-file-info {
+  grid-area: 1 / 1;
+  align-self: end;
+  z-index: 1;
+  margin: 8px;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: #101113dc;
+  color: #fff;
+}
+
+.tel-upload-file-info progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.tel-sticker-emoji {
+  background: transparent;
+  border: 0;
+  padding: 8px;
+  font-size: 40px;
+  cursor: pointer;
+}
+
+.tel-quality-measurements {
+  direction: ltr;
+  font-variant-numeric: tabular-nums;
+}
+
+.tel-attachment > .tel-media-spoiler {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: white;
+  border: 0;
+  background:
+    radial-gradient(#fff4 .7px, transparent 1px) 0 0 / 7px 9px,
+    radial-gradient(#fff3 .6px, transparent 1px) 3px 4px / 11px 8px,
+    radial-gradient(ellipse at top left, var(--veil0, #63738a), transparent 76%),
+    radial-gradient(ellipse at bottom right, var(--veil3, #384460), transparent 76%),
+    linear-gradient(135deg, var(--veil2, #46576c), var(--veil1, #242937));
+  font: inherit;
+  font-weight: 600;
+  outline-offset: -4px;
+}
+
+.tel-veil-label {
+  display:inline-flex; align-items:center; gap:6px; padding:7px 12px;
+  border-radius:24px; background:rgba(0,0,0,.58); font-size:12px;
+}
+.tel-veil-label svg { width:16px; height:16px }

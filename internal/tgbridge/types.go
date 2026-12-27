@@ -1,9 +1,11 @@
 package tgbridge
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/gotd/td/telegram/thumbnail"
 	"github.com/gotd/td/tg"
-	"strings"
 )
 
 // PeerKind is what a dialog is; the UI lists each kind separately.
@@ -27,6 +29,7 @@ type Peer struct {
 	AccessHash int64  `json:"accessHash,string"`
 	Title      string `json:"title"`
 	Username   string `json:"username,omitempty"`
+	Self       bool   `json:"self,omitempty"`
 	// Usernames are the other active usernames, when it holds several
 	// (collectible ones among them); Username is the main one.
 	Usernames []string `json:"usernames,omitempty"`
@@ -81,8 +84,9 @@ type Dialog struct {
 	// PinOrder is a pinned conversation's place among the pins, from 1, as
 	// the list page gave them (Telegram lists pins first, in the user's
 	// order). 0 when not pinned or not read from a list page.
-	PinOrder int    `json:"pinOrder,omitempty"`
-	Preview  string `json:"preview,omitempty"`
+	PinOrder     int    `json:"pinOrder,omitempty"`
+	Preview      string `json:"preview,omitempty"`
+	PreviewMedia string `json:"previewMedia,omitempty"`
 	// Muted mirrors Telegram's own notification setting for this
 	// conversation. A muted chat still counts unread -- it just must not
 	// interrupt, which is the entire reason someone mutes a busy channel.
@@ -105,18 +109,26 @@ type Message struct {
 	FromID  int64  `json:"fromId,string,omitempty"`
 	// From is the sender's name, resolved from the reply's own entities.
 	From string `json:"from,omitempty"`
-	// Media names the attachment, since none of it is downloaded. MediaName
+	// Media describes the attachment before an on-demand download. MediaName
 	// is a file name or a sticker's emoji.
-	Media     string `json:"media,omitempty"`
-	MediaName string `json:"mediaName,omitempty"`
-	MediaSize int64  `json:"mediaSize,omitempty"`
+	Media          string         `json:"media,omitempty"`
+	MediaName      string         `json:"mediaName,omitempty"`
+	MediaSize      int64          `json:"mediaSize,omitempty"`
+	PhotoQualities []PhotoQuality `json:"photoQualities,omitzero"`
+	MediaWidth     int            `json:"mediaWidth,omitempty"`
+	MediaHeight    int            `json:"mediaHeight,omitempty"`
+	MediaSpoiler   *bool          `json:"mediaSpoiler,omitempty"` // nil for legacy history or unrelated media
+	MediaID        int64          `json:"mediaId,string,omitempty"`
+	AlbumID        string         `json:"albumId,omitempty"` // "0" means Telegram confirmed this is not a grouped album.
+	Slides         []PhotoSlide   `json:"slides,omitempty"`
 	// Buttons are a bot's inline keyboard, listed but not pressed.
 	Buttons []Button `json:"buttons,omitempty"`
 	// ReplyTo is the message this one answers, and ReplyQuote the part of it
 	// the sender quoted. Both ride along with the message already, so showing
 	// a reply costs nothing extra.
-	ReplyTo    int    `json:"replyTo,omitempty"`
-	ReplyQuote string `json:"replyQuote,omitempty"`
+	ReplyTo       int    `json:"replyTo,omitempty"`
+	ReplyQuote    string `json:"replyQuote,omitempty"`
+	ReplyExternal bool   `json:"replyExternal,omitempty"`
 	// Views and Reactions are what a channel post carries besides its text.
 	// Shaped like the Mirror's (telemirror.Reaction) so the two sections show
 	// the same thing the same way.
@@ -298,6 +310,10 @@ const (
 func mediaOf(m tg.MessageMediaClass) (kind, name string, size int64) {
 	switch v := m.(type) {
 	case *tg.MessageMediaPhoto:
+		if p, ok := v.Photo.(*tg.Photo); ok {
+			_, size := photoVariant(p)
+			return MediaPhoto, "", size
+		}
 		return MediaPhoto, "", 0
 	case *tg.MessageMediaDocument:
 		d, has := v.GetDocument()
@@ -308,7 +324,11 @@ func mediaOf(m tg.MessageMediaClass) (kind, name string, size int64) {
 		if !ok {
 			return MediaFile, "", 0
 		}
-		return documentKind(doc)
+		kind, name, size = documentKind(doc)
+		if v.Round && kind != MediaSticker {
+			kind = MediaVideoNote
+		}
+		return kind, name, size
 	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive, *tg.MessageMediaVenue:
 		return MediaGeo, "", 0
 	case *tg.MessageMediaContact:
@@ -366,6 +386,8 @@ func documentKind(doc *tg.Document) (kind, name string, size int64) {
 		switch at := a.(type) {
 		case *tg.DocumentAttributeSticker:
 			return MediaSticker, at.Alt, size
+		case *tg.DocumentAttributeCustomEmoji:
+			return MediaSticker, at.Alt, size
 		case *tg.DocumentAttributeAnimated:
 			animated = true
 		case *tg.DocumentAttributeVideo:
@@ -390,7 +412,7 @@ func documentKind(doc *tg.Document) (kind, name string, size int64) {
 		}
 	}
 	// An animated document with no sound is a GIF, whatever else it claims.
-	if animated && (kind == MediaVideo || kind == MediaFile) {
+	if (animated || doc.MimeType == "image/gif") && (kind == MediaVideo || kind == MediaFile) {
 		kind = MediaGIF
 	}
 	return kind, name, size
@@ -416,7 +438,7 @@ func peerFromUser(u *tg.User) Peer {
 	}
 	return Peer{
 		Kind: kind, ID: u.ID, AccessHash: u.AccessHash,
-		Title: title, Username: main, Usernames: more, Thumb: userThumb(u),
+		Title: title, Username: main, Usernames: more, Thumb: userThumb(u), Self: u.Self,
 	}
 }
 
@@ -532,11 +554,76 @@ func messageFrom(m tg.MessageClass, names map[string]string) (Message, bool) {
 	}
 	if media, has := msg.GetMedia(); has {
 		out.Media, out.MediaName, out.MediaSize = mediaOf(media)
+		out.MediaID = attachmentMediaID(media)
+		if photo, ok := media.(*tg.MessageMediaPhoto); ok {
+			spoiler := photo.Spoiler
+			out.MediaSpoiler = &spoiler
+			// A missing field in the local history belongs to an older cache.
+			out.PhotoQualities = []PhotoQuality{}
+			if p, ok := photo.Photo.(*tg.Photo); ok {
+				out.MediaWidth, out.MediaHeight = photoDimensions(p)
+				if messageFile(msg) != nil {
+					if qualities := photoQualities(p); len(qualities) > 0 {
+						out.PhotoQualities = qualities
+					}
+				}
+			}
+		}
+		// Reuse dimensions already present in history, including before download.
+		if d, ok := media.(*tg.MessageMediaDocument); ok && (out.Media == MediaVideo || out.Media == MediaGIF) {
+			spoiler := d.Spoiler
+			out.MediaSpoiler = &spoiler
+			if doc, ok := d.Document.(*tg.Document); ok {
+				for _, attr := range doc.Attributes {
+					if v, ok := attr.(*tg.DocumentAttributeVideo); ok && v.W > 0 && v.H > 0 {
+						out.MediaWidth, out.MediaHeight = v.W, v.H
+						break
+					}
+					if img, ok := attr.(*tg.DocumentAttributeImageSize); ok && out.Media == MediaGIF && img.W > 0 && img.H > 0 {
+						out.MediaWidth, out.MediaHeight = img.W, img.H
+					}
+				}
+			}
+		}
 		if timed, expired := selfDestruct(media); timed {
 			out.Timed, out.Protected = true, true
 			if expired {
 				out.Media, out.MediaName, out.MediaSize = expiredKind(media), "", 0
 			}
+		}
+	}
+	if id, ok := msg.GetGroupedID(); ok {
+		out.AlbumID = strconv.FormatInt(id, 10)
+	} else if out.Media != "" || out.Text == "" {
+		out.AlbumID = "0"
+	}
+	out.Entities = entitiesOf(msg.Entities)
+	if slides, rich := richSlideshow(msg); len(slides) > 0 {
+		if out.AlbumID == "" {
+			out.AlbumID = "0"
+		}
+		if out.Text == "" {
+			var text slideshowText
+			for _, block := range rich.Blocks {
+				switch b := block.(type) {
+				case *tg.PageBlockSlideshow:
+					text.caption(b.Caption)
+				case interface{ GetText() tg.RichTextClass }:
+					text.appendBlock(b.GetText())
+				}
+			}
+			out.Text, out.Entities = text.String(), text.entities
+		}
+		for _, s := range slides {
+			p := s.photo
+			w, h := photoDimensions(p)
+			_, size := photoVariant(p)
+			var caption slideshowText
+			caption.caption(s.caption)
+			out.Slides = append(out.Slides, PhotoSlide{
+				MediaID: p.ID, MediaWidth: w, MediaHeight: h, MediaSize: size,
+				PhotoQualities: photoQualities(p), Text: caption.String(), Entities: caption.entities,
+			})
 		}
 	}
 	if markup, has := msg.GetReplyMarkup(); has {
@@ -552,11 +639,13 @@ func messageFrom(m tg.MessageClass, names map[string]string) (Message, bool) {
 		out.Expires = msg.Date + ttl
 	}
 	out.Reactions = reactionsOf(msg)
-	out.Entities = entitiesOf(msg.Entities)
 	if h, ok := msg.GetReplyTo(); ok {
 		if hdr, ok := h.(*tg.MessageReplyHeader); ok {
 			out.ReplyTo, _ = hdr.GetReplyToMsgID()
 			out.ReplyQuote, _ = hdr.GetQuoteText()
+			if target, has := hdr.GetReplyToPeerID(); has {
+				out.ReplyExternal = peerKey(target) != peerKey(msg.PeerID)
+			}
 		}
 	}
 	if from, ok := msg.GetFromID(); ok {
@@ -599,9 +688,6 @@ func reactionCounts(rs tg.MessageReactions) []Reaction {
 		}
 		_, chosen := r.GetChosenOrder()
 		out = append(out, Reaction{Emoji: emoji, Count: r.Count, Chosen: chosen})
-	}
-	if len(out) == 0 {
-		return nil
 	}
 	return out
 }
